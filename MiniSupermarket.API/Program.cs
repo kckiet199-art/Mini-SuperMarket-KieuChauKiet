@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.EntityFrameworkCore;
@@ -34,6 +35,20 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
             ValidAudience = "MiniSupermarket.WinForms",
             ValidateLifetime = true,
             ClockSkew = TimeSpan.Zero
+        };
+        options.Events = new JwtBearerEvents
+        {
+            OnTokenValidated = async context =>
+            {
+                string? username = context.Principal?.FindFirstValue(ClaimTypes.Name);
+                string? role = context.Principal?.FindFirstValue(ClaimTypes.Role);
+                var db = context.HttpContext.RequestServices.GetRequiredService<SupermarketDbContext>();
+                bool active = username is not null && role is not null
+                    && await db.UserAccounts.AsNoTracking().AnyAsync(user =>
+                        user.Username == username && user.Role == role && user.IsActive);
+                if (!active)
+                    context.Fail("Tài khoản đã bị khóa hoặc không còn hợp lệ.");
+            }
         };
     });
 builder.Services.AddAuthorization();

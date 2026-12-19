@@ -27,12 +27,14 @@ public class CategoriesController(SupermarketDbContext db) : ControllerBase
     }
 
     [HttpGet]
+    [Authorize(Roles = "Admin,Warehouse")]
     public async Task<IActionResult> GetAll()
     {
         return Ok(await db.Categories.AsNoTracking().OrderBy(x => x.CategoryId).ToListAsync());
     }
 
     [HttpGet("{id:int}")]
+    [Authorize(Roles = "Admin,Warehouse")]
     public async Task<IActionResult> GetById(int id)
     {
         var item = await db.Categories.FindAsync(id);
@@ -40,6 +42,7 @@ public class CategoriesController(SupermarketDbContext db) : ControllerBase
     }
 
     [HttpGet("search")]
+    [Authorize(Roles = "Admin,Warehouse")]
     public async Task<IActionResult> Search([FromQuery] string? keyword)
     {
         if (string.IsNullOrWhiteSpace(keyword))
@@ -51,6 +54,7 @@ public class CategoriesController(SupermarketDbContext db) : ControllerBase
     }
 
     [HttpPost]
+    [Authorize(Roles = "Admin,Warehouse")]
     public async Task<IActionResult> Create(Category item)
     {
         item.CategoryId = 0;
@@ -61,6 +65,7 @@ public class CategoriesController(SupermarketDbContext db) : ControllerBase
     }
 
     [HttpPut("{id:int}")]
+    [Authorize(Roles = "Admin,Warehouse")]
     public async Task<IActionResult> Update(int id, Category item)
     {
         var existing = await db.Categories.FindAsync(id);
@@ -81,6 +86,7 @@ public class CategoriesController(SupermarketDbContext db) : ControllerBase
     }
 
     [HttpDelete("{id:int}")]
+    [Authorize(Roles = "Admin,Warehouse")]
     public async Task<IActionResult> Delete(int id)
     {
         try

@@ -193,8 +193,9 @@ public abstract class ManagementForm<T> : Form where T : class
         {
             SessionManager.Clear();
             MessageBox.Show(this, "Phiên làm việc đã hết hạn. Vui lòng đăng nhập lại.");
-            if (Owner is FormMain menu)
-                menu.DialogResult = DialogResult.Retry;
+            var shell = Application.OpenForms.OfType<FormMainShell>().FirstOrDefault();
+            if (shell is not null)
+                shell.DialogResult = DialogResult.Retry;
             Close();
             return false;
         }

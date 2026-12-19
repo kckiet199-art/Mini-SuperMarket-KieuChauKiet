@@ -8,9 +8,20 @@ public class SupermarketDbContext(DbContextOptions<SupermarketDbContext> options
     public DbSet<Category> Categories => Set<Category>();
     public DbSet<Product> Products => Set<Product>();
     public DbSet<Customer> Customers => Set<Customer>();
+    public DbSet<UserAccount> UserAccounts => Set<UserAccount>();
+    public DbSet<SalesOrder> SalesOrders => Set<SalesOrder>();
+    public DbSet<SalesOrderItem> SalesOrderItems => Set<SalesOrderItem>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
+        var users = modelBuilder.Entity<UserAccount>();
+        users.HasIndex(user => user.Username).IsUnique();
+        users.HasData(DemoAccounts.Create());
+
+        modelBuilder.Entity<Product>().HasIndex(product => product.Barcode).IsUnique();
+        modelBuilder.Entity<SalesOrder>().HasMany(order => order.Items).WithOne(item => item.SalesOrder)
+            .HasForeignKey(item => item.SalesOrderId).OnDelete(DeleteBehavior.Cascade);
+
         var customers = modelBuilder.Entity<Customer>();
         customers.HasIndex(c => c.PhoneNumber).IsUnique();
         customers.Property(c => c.RewardPoints).HasDefaultValue(0);

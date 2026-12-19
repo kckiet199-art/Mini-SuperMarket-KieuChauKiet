@@ -58,7 +58,7 @@ public sealed class FormLogin : Form
 
             _password.Clear();
             Hide();
-            using var menu = new FormMain();
+            using var menu = new FormMainShell();
             menu.ShowDialog();
             SessionManager.Clear();
             if (menu.DialogResult == DialogResult.Retry)

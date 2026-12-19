@@ -23,10 +23,11 @@ internal static class ApiClientService
         response.EnsureSuccessStatusCode();
         var result = await response.Content.ReadFromJsonAsync<LoginResponse>();
         if (result is null || !result.Success || string.IsNullOrWhiteSpace(result.Token)
-            || result.Role is not ("Admin" or "Cashier"))
-            throw new JsonException("Phản hồi đăng nhập thiếu token hoặc vai trò hợp lệ.");
+            || string.IsNullOrWhiteSpace(result.Username) || string.IsNullOrWhiteSpace(result.FullName)
+            || result.Role is not ("Admin" or "Cashier" or "Warehouse"))
+            throw new JsonException("Phản hồi đăng nhập thiếu thông tin hoặc vai trò hợp lệ.");
 
-        SessionManager.Start(result.Token, result.Role);
+        SessionManager.Start(result.Token, result.Username, result.FullName, result.Role);
         return true;
     }
 
@@ -40,5 +41,5 @@ internal static class ApiClientService
         return await Client.SendAsync(request);
     }
 
-    private sealed record LoginResponse(bool Success, string Token, string Role);
+    private sealed record LoginResponse(bool Success, string Token, string Username, string FullName, string Role);
 }
