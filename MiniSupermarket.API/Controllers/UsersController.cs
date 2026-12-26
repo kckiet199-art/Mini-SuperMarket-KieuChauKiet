@@ -1,7 +1,6 @@
-using System.Security.Claims;
+﻿using System.ComponentModel.DataAnnotations;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using MiniSupermarket.API.Data;
 using MiniSupermarket.API.Models;
@@ -11,82 +10,185 @@ namespace MiniSupermarket.API.Controllers;
 [ApiController]
 [Route("api/users")]
 [Authorize(Roles = "Admin")]
-public sealed class UsersController(SupermarketDbContext db) : ControllerBase
+public class UsersController(
+    SupermarketDbContext context) : ControllerBase
 {
+    // GET: api/users
     [HttpGet]
     public async Task<IActionResult> GetAll()
     {
-        return Ok(await db.UserAccounts.AsNoTracking().OrderBy(user => user.UserAccountId)
-            .Select(user => new UserListItem(user.UserAccountId, user.Username, user.FullName, user.Role, user.IsActive))
-            .ToListAsync());
+        var users = await context.Users
+            .AsNoTracking()
+            .OrderBy(u => u.Id)
+            .Select(u => new
+            {
+                u.Id,
+                u.Username,
+                u.FullName,
+                u.Role,
+                u.IsActive
+            })
+            .ToListAsync();
+
+        return Ok(users);
     }
 
-    [HttpPost]
-    public async Task<IActionResult> Create(CreateUserRequest request)
+    // GET: api/users/1
+    [HttpGet("{id:int}")]
+    public async Task<IActionResult> GetById(int id)
     {
-        if (string.IsNullOrWhiteSpace(request.Username) || request.Username.Trim().Length > 50
-            || string.IsNullOrWhiteSpace(request.FullName) || request.FullName.Trim().Length > 100
-            || string.IsNullOrWhiteSpace(request.Password) || request.Password.Length < 6 || request.Password.Length > 128
-            || !IsRoleValid(request.Role))
-            return BadRequest(new { message = "Kiểm tra tên đăng nhập (tối đa 50 ký tự), họ tên (tối đa 100), mật khẩu (6–128 ký tự) và vai trò." });
-        var username = request.Username.Trim();
-        if (await db.UserAccounts.AnyAsync(user => user.Username == username))
-            return Conflict(new { message = "Tên đăng nhập đã tồn tại." });
+        var user = await context.Users
+            .AsNoTracking()
+            .Where(u => u.Id == id)
+            .Select(u => new
+            {
+                u.Id,
+                u.Username,
+                u.FullName,
+                u.Role,
+                u.IsActive
+            })
+            .FirstOrDefaultAsync();
+
+        if (user == null)
+            return NotFound("Không tìm thấy tài khoản.");
+
+        return Ok(user);
+    }
+
+    // POST: api/users
+    [HttpPost]
+    public async Task<IActionResult> Create(
+        CreateUserRequest request)
+    {
+        if (string.IsNullOrWhiteSpace(request.Username) ||
+            string.IsNullOrWhiteSpace(request.FullName) ||
+            string.IsNullOrWhiteSpace(request.Password))
+        {
+            return BadRequest("Vui lòng nhập đầy đủ thông tin.");
+        }
+
+        if (request.Role is not
+            ("Admin" or "Cashier" or "Warehouse"))
+        {
+            return BadRequest("Vai trò không hợp lệ.");
+        }
+
+        bool exists = await context.Users
+            .AnyAsync(u =>
+                u.Username == request.Username.Trim());
+
+        if (exists)
+            return Conflict("Tên đăng nhập đã tồn tại.");
+
         var user = new UserAccount
         {
-            Username = username,
+            Username = request.Username.Trim(),
             FullName = request.FullName.Trim(),
             Role = request.Role,
-            PasswordHash = PasswordHashing.Hash(request.Password),
             IsActive = true
         };
-        db.UserAccounts.Add(user);
-        try
-        {
-            await db.SaveChangesAsync();
-        }
-        catch (DbUpdateException ex) when (ex.InnerException is SqlException { Number: 2601 or 2627 })
-        {
-            return Conflict(new { message = "Tên đăng nhập đã tồn tại." });
-        }
-        return CreatedAtAction(nameof(GetAll), new UserListItem(user.UserAccountId, user.Username, user.FullName, user.Role, user.IsActive));
+
+        user.PasswordHash = PasswordHashing.HashPassword(
+            user,
+            request.Password);
+
+        context.Users.Add(user);
+        await context.SaveChangesAsync();
+
+        return CreatedAtAction(
+            nameof(GetById),
+            new { id = user.Id },
+            new
+            {
+                user.Id,
+                user.Username,
+                user.FullName,
+                user.Role,
+                user.IsActive
+            });
     }
 
-    [HttpPut("{id:int}/password")]
-    public async Task<IActionResult> ResetPassword(int id, ResetPasswordRequest request)
+    // PUT: api/users/1/reset-password
+    [HttpPut("{id:int}/reset-password")]
+    public async Task<IActionResult> ResetPassword(
+        int id,
+        ResetPasswordRequest request)
     {
-        if (string.IsNullOrWhiteSpace(request.Password) || request.Password.Length < 6 || request.Password.Length > 128)
-            return BadRequest(new { message = "Mật khẩu mới phải dài từ 6 đến 128 ký tự." });
-        var user = await db.UserAccounts.FindAsync(id);
-        if (user is null)
-            return NotFound(new { message = "Không tìm thấy tài khoản." });
-        user.PasswordHash = PasswordHashing.Hash(request.Password);
-        await db.SaveChangesAsync();
-        return NoContent();
-    }
+        var user = await context.Users.FindAsync(id);
 
-    [HttpPut("{id:int}/status")]
-    public async Task<IActionResult> SetStatus(int id, SetUserStatusRequest request)
-    {
-        var user = await db.UserAccounts.FindAsync(id);
-        if (user is null)
-            return NotFound(new { message = "Không tìm thấy tài khoản." });
-        if (user.IsActive && !request.IsActive)
+        if (user == null)
+            return NotFound("Không tìm thấy tài khoản.");
+
+        if (string.IsNullOrWhiteSpace(request.NewPassword))
+            return BadRequest("Mật khẩu không hợp lệ.");
+
+        user.PasswordHash = PasswordHashing.HashPassword(
+            user,
+            request.NewPassword);
+
+        await context.SaveChangesAsync();
+
+        return Ok(new
         {
-            if (user.Username == User.FindFirstValue(ClaimTypes.Name))
-                return BadRequest(new { message = "Không thể khóa tài khoản đang đăng nhập." });
-            if (user.Role == "Admin" && await db.UserAccounts.CountAsync(account => account.IsActive && account.Role == "Admin") <= 1)
-                return Conflict(new { message = "Không thể khóa Admin hoạt động cuối cùng." });
-        }
-        user.IsActive = request.IsActive;
-        await db.SaveChangesAsync();
-        return NoContent();
+            message = "Đặt lại mật khẩu thành công."
+        });
     }
 
-    private static bool IsRoleValid(string? role) => role is "Admin" or "Cashier" or "Warehouse";
+    // PUT: api/users/1/toggle-status
+    [HttpPut("{id:int}/toggle-status")]
+    public async Task<IActionResult> ToggleStatus(int id)
+    {
+        var user = await context.Users.FindAsync(id);
+
+        if (user == null)
+            return NotFound("Không tìm thấy tài khoản.");
+
+        if (user.Username == User.Identity?.Name)
+            return BadRequest("Không thể tự khóa tài khoản.");
+
+        if (user.Role == "Admin" && user.IsActive)
+        {
+            int activeAdmins = await context.Users.CountAsync(
+                u => u.Role == "Admin" && u.IsActive);
+
+            if (activeAdmins <= 1)
+                return BadRequest("Không thể khóa Admin cuối cùng.");
+        }
+
+        user.IsActive = !user.IsActive;
+
+        await context.SaveChangesAsync();
+
+        return Ok(new
+        {
+            user.Id,
+            user.Username,
+            user.IsActive,
+            message = user.IsActive
+                ? "Đã mở khóa tài khoản."
+                : "Đã khóa tài khoản."
+        });
+    }
 }
 
-public sealed record UserListItem(int UserAccountId, string Username, string FullName, string Role, bool IsActive);
-public sealed record CreateUserRequest(string Username, string FullName, string Password, string Role);
-public sealed record ResetPasswordRequest(string Password);
-public sealed record SetUserStatusRequest(bool IsActive);
+public sealed class CreateUserRequest
+{
+    [Required, MaxLength(50)]
+    public string Username { get; set; } = string.Empty;
+
+    [Required, MaxLength(100)]
+    public string FullName { get; set; } = string.Empty;
+
+    [Required, MinLength(6), MaxLength(128)]
+    public string Password { get; set; } = string.Empty;
+
+    [Required]
+    public string Role { get; set; } = "Cashier";
+}
+
+public sealed class ResetPasswordRequest
+{
+    [Required, MinLength(6), MaxLength(128)]
+    public string NewPassword { get; set; } = string.Empty;
+}

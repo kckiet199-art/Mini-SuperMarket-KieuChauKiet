@@ -1,48 +1,59 @@
-using System.Buffers.Binary;
-using System.Security.Cryptography;
+﻿using System.Security.Cryptography;
+using System.Text;
+using Microsoft.AspNetCore.Identity;
+using MiniSupermarket.API.Models;
 
 namespace MiniSupermarket.API.Data;
 
-internal static class PasswordHashing
+public static class PasswordHashing
 {
-    private const int Iterations = 120_000;
-    private const int SaltSize = 16;
-    private const int HashSize = 32;
+    private static readonly PasswordHasher<UserAccount> Hasher = new();
 
-    public static string Hash(string password)
+    public static string HashPassword(
+        UserAccount user,
+        string password)
     {
-        return Hash(password, RandomNumberGenerator.GetBytes(SaltSize));
+        return Hasher.HashPassword(user, password);
     }
 
-    public static string HashSeed(string password, int seed)
+    public static PasswordVerificationResult VerifyPassword(
+        UserAccount user,
+        string password)
     {
-        byte[] salt = new byte[SaltSize];
-        BinaryPrimitives.WriteInt32LittleEndian(salt, seed);
-        return Hash(password, salt);
-    }
+        if (string.IsNullOrWhiteSpace(user.PasswordHash))
+        {
+            return PasswordVerificationResult.Failed;
+        }
 
-    public static bool Verify(string password, string stored)
-    {
-        string[] parts = stored.Split(':');
-        if (parts.Length != 3 || !int.TryParse(parts[0], out int iterations))
-            return false;
+        // Hỗ trợ mật khẩu SHA256 đã tạo trong SQL trước đó
+        if (user.PasswordHash.Length == 64 &&
+            user.PasswordHash.All(Uri.IsHexDigit))
+        {
+            byte[] storedHash =
+                Convert.FromHexString(user.PasswordHash);
 
+            byte[] inputHash =
+                SHA256.HashData(
+                    Encoding.UTF8.GetBytes(password));
+
+            return CryptographicOperations.FixedTimeEquals(
+                storedHash,
+                inputHash)
+                ? PasswordVerificationResult.SuccessRehashNeeded
+                : PasswordVerificationResult.Failed;
+        }
+
+        // Kiểm tra mật khẩu theo ASP.NET PasswordHasher
         try
         {
-            byte[] salt = Convert.FromBase64String(parts[1]);
-            byte[] expected = Convert.FromBase64String(parts[2]);
-            byte[] actual = Rfc2898DeriveBytes.Pbkdf2(password, salt, iterations, HashAlgorithmName.SHA256, expected.Length);
-            return CryptographicOperations.FixedTimeEquals(actual, expected);
+            return Hasher.VerifyHashedPassword(
+                user,
+                user.PasswordHash,
+                password);
         }
         catch (FormatException)
         {
-            return false;
+            return PasswordVerificationResult.Failed;
         }
-    }
-
-    private static string Hash(string password, byte[] salt)
-    {
-        byte[] hash = Rfc2898DeriveBytes.Pbkdf2(password, salt, Iterations, HashAlgorithmName.SHA256, HashSize);
-        return $"{Iterations}:{Convert.ToBase64String(salt)}:{Convert.ToBase64String(hash)}";
     }
 }

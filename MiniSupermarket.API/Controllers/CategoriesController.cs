@@ -27,14 +27,12 @@ public class CategoriesController(SupermarketDbContext db) : ControllerBase
     }
 
     [HttpGet]
-    [Authorize(Roles = "Admin,Warehouse")]
     public async Task<IActionResult> GetAll()
     {
         return Ok(await db.Categories.AsNoTracking().OrderBy(x => x.CategoryId).ToListAsync());
     }
 
     [HttpGet("{id:int}")]
-    [Authorize(Roles = "Admin,Warehouse")]
     public async Task<IActionResult> GetById(int id)
     {
         var item = await db.Categories.FindAsync(id);
@@ -42,7 +40,6 @@ public class CategoriesController(SupermarketDbContext db) : ControllerBase
     }
 
     [HttpGet("search")]
-    [Authorize(Roles = "Admin,Warehouse")]
     public async Task<IActionResult> Search([FromQuery] string? keyword)
     {
         if (string.IsNullOrWhiteSpace(keyword))

@@ -3,7 +3,8 @@ namespace MiniSupermarket.WinForms;
 public sealed class FormCategoryManagement : ManagementForm<CategoryDto>
 {
     public FormCategoryManagement() : base("Quản lý nhóm hàng", "categories", "Tên nhóm hàng", "Mô tả",
-        nameof(CategoryDto.CategoryId), nameof(CategoryDto.CategoryName), nameof(CategoryDto.Description))
+        nameof(CategoryDto.CategoryId), nameof(CategoryDto.CategoryName), nameof(CategoryDto.Description),
+        canEdit: SessionManager.HasRole("Admin", "Warehouse"))
     {
     }
 

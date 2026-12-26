@@ -1,213 +1,485 @@
-using System.ComponentModel;
-using System.Globalization;
+using System.Drawing;
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Windows.Forms;
 
 namespace MiniSupermarket.WinForms;
 
-public sealed class FormPOS : Form
+public class FormPOS : Form
 {
-    private readonly BindingList<CartLine> _cart = new();
-    private readonly DataGridView _grid = new() { Dock = DockStyle.Fill, ReadOnly = true, AllowUserToAddRows = false, AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill };
-    private readonly TextBox _barcode = new() { Dock = DockStyle.Top };
-    private readonly TextBox _customerPhone = new() { Width = 180 };
-    private readonly Label _customerName = new() { Text = "Khách vãng lai", AutoSize = true };
-    private readonly Label _total = new() { Text = "0 đ", AutoSize = true, Font = new Font("Segoe UI", 22, FontStyle.Bold), ForeColor = Color.DarkGreen };
-    private readonly TextBox _cash = new() { Width = 180 };
-    private readonly Label _change = new() { Text = "0 đ", AutoSize = true, Font = new Font("Segoe UI", 14, FontStyle.Bold) };
+    private TextBox txtBarcode = new();
+    private TextBox txtCustomerPhone = new();
+    private TextBox txtCashReceived = new();
+
+    private Label lblTotal = new();
+    private Label lblChange = new();
+    private readonly Label lblCustomer = new() { AutoSize = true, MaximumSize = new Size(245, 0), Text = "Khách vãng lai" };
+    private bool productLookupInProgress;
+
+    private DataGridView dgvCart = new();
+
+    private readonly List<CartItemDto> cart = new();
 
     public FormPOS()
     {
-        Text = "Bán hàng POS";
-        var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Padding = new Padding(12) };
-        root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 65));
-        root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 35));
-        var cartPanel = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2 };
-        cartPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        cartPanel.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        cartPanel.Controls.Add(new Label { Text = "Quét/nhập mã vạch rồi nhấn Enter", AutoSize = true, Padding = new Padding(0, 0, 0, 6) }, 0, 0);
-        var gridContainer = new Panel { Dock = DockStyle.Fill };
-        gridContainer.Controls.Add(_grid);
-        gridContainer.Controls.Add(_barcode);
-        _barcode.BringToFront();
-        _barcode.KeyDown += Barcode_KeyDown;
-        _grid.DataSource = _cart;
-        cartPanel.Controls.Add(gridContainer, 0, 1);
-
-        var payment = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new Padding(18, 8, 8, 8), AutoScroll = true };
-        AddCaption(payment, "Khách hàng (số điện thoại)");
-        var customerRow = new FlowLayoutPanel { AutoSize = true };
-        customerRow.Controls.Add(_customerPhone);
-        var findCustomer = new Button { Text = "Tra cứu", AutoSize = true };
-        findCustomer.Click += async (_, _) => await RunAsync(LookupCustomerAsync);
-        customerRow.Controls.Add(findCustomer);
-        payment.Controls.Add(customerRow);
-        payment.Controls.Add(_customerName);
-        AddCaption(payment, "Tổng thanh toán");
-        payment.Controls.Add(_total);
-        AddCaption(payment, "Tiền khách đưa");
-        payment.Controls.Add(_cash);
-        AddCaption(payment, "Tiền thừa");
-        payment.Controls.Add(_change);
-        _cash.TextChanged += (_, _) => CalculateChange();
-        var buttons = new FlowLayoutPanel { AutoSize = true };
-        var checkout = new Button { Text = "THANH TOÁN (F9)", AutoSize = true, BackColor = Color.ForestGreen, ForeColor = Color.White };
-        checkout.Click += async (_, _) => await RunAsync(CheckoutAsync);
-        var clear = new Button { Text = "HỦY GIỎ HÀNG", AutoSize = true, BackColor = Color.Firebrick, ForeColor = Color.White };
-        clear.Click += (_, _) => ClearCart();
-        buttons.Controls.AddRange(new Control[] { checkout, clear });
-        payment.Controls.Add(buttons);
-        root.Controls.Add(cartPanel, 0, 0);
-        root.Controls.Add(payment, 1, 0);
-        Controls.Add(root);
-        AcceptButton = null;
-        Shown += (_, _) => _barcode.Focus();
+        InitializeUI();
     }
 
-    protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+    private void InitializeUI()
     {
-        if (keyData == Keys.F9)
+        BackColor = Color.White;
+
+        FlowLayoutPanel top = new()
         {
-            _ = RunAsync(CheckoutAsync);
-            return true;
-        }
-        return base.ProcessCmdKey(ref msg, keyData);
-    }
-
-    private static void AddCaption(FlowLayoutPanel panel, string caption)
-    {
-        panel.Controls.Add(new Label { Text = caption, AutoSize = true, Font = new Font("Segoe UI", 10, FontStyle.Bold), Margin = new Padding(0, 14, 0, 4) });
-    }
-
-    private async void Barcode_KeyDown(object? sender, KeyEventArgs e)
-    {
-        if (e.KeyCode != Keys.Enter || string.IsNullOrWhiteSpace(_barcode.Text)) return;
-        e.SuppressKeyPress = true;
-        string barcode = _barcode.Text.Trim();
-        _barcode.Clear();
-        await RunAsync(() => AddProductAsync(barcode));
-    }
-
-    private async Task AddProductAsync(string barcode)
-    {
-        using var response = await ApiClientService.SendAsync(HttpMethod.Get, $"products/barcode/{Uri.EscapeDataString(barcode)}");
-        if (!await ApiResponseHelper.EnsureSuccessAsync(this, response)) return;
-        var product = await response.Content.ReadFromJsonAsync<ProductDto>();
-        if (product is null) throw new JsonException("API không trả về thông tin sản phẩm.");
-        var line = _cart.FirstOrDefault(item => item.ProductId == product.ProductId);
-        if (line is not null)
-        {
-            if (line.Quantity >= product.StockQuantity)
-            {
-                MessageBox.Show(this, "Số lượng trong giỏ đã đạt tồn kho hiện có.");
-                return;
-            }
-            line.Quantity++;
-        }
-        else
-        {
-            if (product.StockQuantity <= 0)
-            {
-                MessageBox.Show(this, "Sản phẩm đã hết hàng.");
-                return;
-            }
-            _cart.Add(new CartLine { ProductId = product.ProductId, ProductName = product.ProductName, UnitPrice = product.Price, Quantity = 1 });
-        }
-        RefreshTotals();
-    }
-
-    private async Task LookupCustomerAsync()
-    {
-        string phone = Uri.EscapeDataString(_customerPhone.Text.Trim());
-        using var response = await ApiClientService.SendAsync(HttpMethod.Get, $"customers/search?keyword={phone}");
-        if (!await ApiResponseHelper.EnsureSuccessAsync(this, response)) return;
-        var customers = await response.Content.ReadFromJsonAsync<List<CustomerDto>>() ?? new();
-        string normalizedPhone = NormalizePhone(_customerPhone.Text);
-        var customer = customers.FirstOrDefault(item => string.Equals(item.PhoneNumber, normalizedPhone, StringComparison.Ordinal));
-        _customerName.Text = customer is null ? "Không tìm thấy khách hàng" : $"{customer.FullName} - {customer.MembershipRank} ({customer.RewardPoints} điểm)";
-    }
-
-    private static string NormalizePhone(string phone)
-    {
-        string normalized = new(phone.Where(character => !char.IsWhiteSpace(character) && character != '-' && character != '.').ToArray());
-        return normalized.StartsWith("+84", StringComparison.Ordinal) ? "0" + normalized[3..] : normalized;
-    }
-
-    private async Task CheckoutAsync()
-    {
-        if (_cart.Count == 0)
-        {
-            MessageBox.Show(this, "Giỏ hàng đang trống.");
-            return;
-        }
-        decimal total = _cart.Sum(item => item.TotalPrice);
-        if (!decimal.TryParse(_cash.Text, NumberStyles.Number, CultureInfo.CurrentCulture, out decimal received) || received < total)
-        {
-            MessageBox.Show(this, "Tiền khách đưa chưa hợp lệ hoặc chưa đủ.");
-            return;
-        }
-        var payload = new CheckoutRequestDto
-        {
-            CustomerPhone = string.IsNullOrWhiteSpace(_customerPhone.Text) ? null : _customerPhone.Text.Trim(),
-            Items = _cart.Select(item => new CheckoutItemDto { ProductId = item.ProductId, Quantity = item.Quantity }).ToList()
+            Dock = DockStyle.Top,
+            AutoSize = true,
+            Padding = new Padding(10)
         };
-        using var response = await ApiClientService.SendAsync(HttpMethod.Post, "orders/checkout", JsonContent.Create(payload));
-        if (!await ApiResponseHelper.EnsureSuccessAsync(this, response)) return;
-        MessageBox.Show(this, $"Thanh toán thành công. Tiền thừa: {received - total:N0} đ", "Hoàn tất", MessageBoxButtons.OK, MessageBoxIcon.Information);
-        ClearCart();
+
+        txtBarcode.Width = 210;
+        txtBarcode.PlaceholderText = "Nhập mã vạch sản phẩm";
+
+        Button btnAdd = new()
+        {
+            Text = "Thêm mã vạch",
+            AutoSize = true,
+            MinimumSize = new Size(110, 32)
+        };
+
+        top.Controls.Add(txtBarcode);
+        top.Controls.Add(btnAdd);
+        var btnPicker = new Button { Text = "Thêm nhanh (F2)", AutoSize = true, MinimumSize = new Size(120, 32) };
+        top.Controls.Add(btnPicker);
+
+        var cartActions = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, Padding = new Padding(6) };
+        var increase = new Button { Text = "+ Số lượng", AutoSize = true };
+        var decrease = new Button { Text = "− Số lượng", AutoSize = true };
+        var remove = new Button { Text = "Bỏ dòng", AutoSize = true };
+        cartActions.Controls.AddRange(new Control[] { increase, decrease, remove });
+
+        dgvCart.Dock = DockStyle.Fill;
+        dgvCart.ReadOnly = true;
+        dgvCart.AllowUserToAddRows = false;
+        dgvCart.AutoGenerateColumns = false;
+        dgvCart.MultiSelect = false;
+        dgvCart.RowHeadersVisible = false;
+        dgvCart.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
+        dgvCart.BackgroundColor = Color.White;
+        AddCartColumn("Mã SP", nameof(CartItemDto.ProductId), 42);
+        AddCartColumn("Sản phẩm", nameof(CartItemDto.ProductName), 135);
+        AddCartColumn("Đơn giá", nameof(CartItemDto.UnitPrice), 65, "N0");
+        AddCartColumn("SL", nameof(CartItemDto.Quantity), 32);
+        AddCartColumn("Thành tiền", nameof(CartItemDto.TotalPrice), 75, "N0");
+        dgvCart.AutoSizeColumnsMode =
+            DataGridViewAutoSizeColumnsMode.Fill;
+
+        FlowLayoutPanel right = new()
+        {
+            Dock = DockStyle.Right,
+            Width = 300,
+            FlowDirection = FlowDirection.TopDown,
+            WrapContents = false,
+            AutoScroll = true,
+            Padding = new Padding(20)
+        };
+
+        txtCustomerPhone.Width = 250;
+        txtCustomerPhone.PlaceholderText = "SĐT khách hàng";
+
+        txtCashReceived.Width = 250;
+
+        lblTotal.Text = "0 đ";
+        lblTotal.Font = new Font("Segoe UI", 25, FontStyle.Bold);
+        lblTotal.ForeColor = Color.SeaGreen;
+        lblTotal.AutoSize = true;
+
+        lblChange.Text = "0 đ";
+        lblChange.AutoSize = true;
+
+        Button btnCheckout = new()
+        {
+            Text = "THANH TOÁN (F9)",
+            Width = 250,
+            Height = 50,
+            BackColor = Color.SeaGreen,
+            ForeColor = Color.White
+        };
+
+        Button btnClear = new()
+        {
+            Text = "HỦY GIỎ HÀNG",
+            Width = 250,
+            Height = 45,
+            BackColor = Color.Firebrick,
+            ForeColor = Color.White
+        };
+
+        right.Controls.Add(new Label
+        {
+            Text = "Khách hàng",
+            AutoSize = true
+        });
+
+        right.Controls.Add(txtCustomerPhone);
+        var btnCustomer = new Button { Text = "Tìm khách hàng", AutoSize = true };
+        right.Controls.Add(btnCustomer);
+        right.Controls.Add(lblCustomer);
+
+        right.Controls.Add(new Label
+        {
+            Text = "Tổng tiền",
+            AutoSize = true
+        });
+
+        right.Controls.Add(lblTotal);
+
+        right.Controls.Add(new Label
+        {
+            Text = "Tiền khách đưa",
+            AutoSize = true
+        });
+
+        right.Controls.Add(txtCashReceived);
+        var exactCash = new Button { Text = "Khách đưa đủ", AutoSize = true };
+        right.Controls.Add(exactCash);
+
+        right.Controls.Add(new Label
+        {
+            Text = "Tiền thừa",
+            AutoSize = true
+        });
+
+        right.Controls.Add(lblChange);
+        right.Controls.Add(btnCheckout);
+        right.Controls.Add(btnClear);
+
+        Controls.Add(dgvCart);
+        Controls.Add(cartActions);
+        Controls.Add(right);
+        Controls.Add(top);
+
+        btnAdd.Click += async (s, e) =>
+            await AddProductAsync(txtBarcode.Text.Trim(), 1);
+
+        txtBarcode.KeyDown += async (s, e) =>
+        {
+            if (e.KeyCode == Keys.Enter)
+            {
+                e.SuppressKeyPress = true;
+                await AddProductAsync(txtBarcode.Text.Trim(), 1);
+            }
+        };
+
+        btnPicker.Click += async (_, _) => await OpenPickerAsync();
+        increase.Click += async (_, _) =>
+        {
+            if (dgvCart.CurrentRow?.DataBoundItem is CartItemDto item)
+                await AddProductAsync(item.Barcode, 1);
+        };
+        decrease.Click += (_, _) => ChangeSelectedLine(removeLine: false);
+        remove.Click += (_, _) => ChangeSelectedLine(removeLine: true);
+        btnCustomer.Click += async (_, _) => await FindCustomerAsync();
+        txtCustomerPhone.TextChanged += (_, _) =>
+        {
+            lblCustomer.Text = string.IsNullOrWhiteSpace(txtCustomerPhone.Text) ? "Khách vãng lai" : "Chưa tra cứu";
+        };
+        exactCash.Click += (_, _) => txtCashReceived.Text = cart.Sum(item => item.TotalPrice).ToString("0.##");
+
+        txtCashReceived.TextChanged += (s, e) =>
+            CalculateChange();
+
+        btnCheckout.Click += async (s, e) =>
+            await CheckoutAsync();
+
+        btnClear.Click += (s, e) =>
+        {
+            if (cart.Count == 0 ||
+                MessageBox.Show(this, "Hủy toàn bộ giỏ hàng?", "Xác nhận", MessageBoxButtons.YesNo) != DialogResult.Yes)
+                return;
+
+            saleId = Guid.NewGuid();
+            cart.Clear();
+            txtCustomerPhone.Clear();
+            txtCashReceived.Clear();
+            RefreshCart();
+        };
+
+        KeyPreview = true;
+
+        KeyDown += async (s, e) =>
+        {
+            if (e.KeyCode == Keys.F2)
+            {
+                e.SuppressKeyPress = true;
+                await OpenPickerAsync();
+            }
+            else if (e.KeyCode == Keys.F9)
+            {
+                e.SuppressKeyPress = true;
+                await CheckoutAsync();
+            }
+        };
+    }
+
+    private async Task OpenPickerAsync()
+    {
+        if (paymentInProgress || productLookupInProgress)
+            return;
+
+        using var picker = new FormPosProductPicker();
+        if (picker.ShowDialog(this) == DialogResult.OK && picker.SelectedBarcode is { } barcode)
+            await AddProductAsync(barcode, picker.Quantity);
+    }
+
+    private async Task AddProductAsync(string barcode, int quantity)
+    {
+        if (barcode.Length == 0 || paymentInProgress || productLookupInProgress)
+            return;
+
+        productLookupInProgress = true;
+        try
+        {
+            using var response = await ApiClientService.Client.GetAsync($"ado-products/barcode/{Uri.EscapeDataString(barcode)}");
+            if (IsDisposed)
+                return;
+
+            if (!response.IsSuccessStatusCode)
+            {
+                await ShowApiErrorAsync(response, "Không tìm thấy sản phẩm hoặc không thể tải dữ liệu.");
+                return;
+            }
+
+            var product = await response.Content.ReadFromJsonAsync<ProductDto>();
+            if (product is null || IsDisposed)
+                return;
+
+            var item = cart.FirstOrDefault(line => line.ProductId == product.ProductId);
+            int requestedQuantity = (item?.Quantity ?? 0) + quantity;
+            if (requestedQuantity > product.StockQuantity)
+            {
+                MessageBox.Show(this, $"Tồn kho hiện tại của {product.ProductName} là {product.StockQuantity}.");
+                return;
+            }
+
+            if (item is null)
+            {
+                item = new CartItemDto { ProductId = product.ProductId, Barcode = product.Barcode };
+                cart.Add(item);
+            }
+            item.ProductName = product.ProductName;
+            item.UnitPrice = product.Price;
+            item.Quantity = requestedQuantity;
+
+            if (txtBarcode.Text.Trim() == barcode)
+                txtBarcode.Clear();
+            RefreshCart(item.ProductId);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException)
+        {
+            if (!IsDisposed)
+                MessageBox.Show(this, "Không thể tải sản phẩm. Hãy kiểm tra kết nối API.");
+        }
+        finally
+        {
+            productLookupInProgress = false;
+        }
+    }
+
+    private void ChangeSelectedLine(bool removeLine)
+    {
+        if (productLookupInProgress || dgvCart.CurrentRow?.DataBoundItem is not CartItemDto item)
+            return;
+
+        if (removeLine || item.Quantity == 1)
+            cart.Remove(item);
+        else
+            item.Quantity--;
+        RefreshCart(item.ProductId);
+    }
+
+    private async Task FindCustomerAsync()
+    {
+        var phone = txtCustomerPhone.Text.Trim();
+        if (phone.Length == 0)
+        {
+            lblCustomer.Text = "Khách vãng lai";
+            return;
+        }
+
+        try
+        {
+            using var response = await ApiClientService.Client.GetAsync($"customers/search?keyword={Uri.EscapeDataString(phone)}");
+            if (!response.IsSuccessStatusCode)
+            {
+                await ShowApiErrorAsync(response, "Không thể tra cứu khách hàng.");
+                return;
+            }
+
+            var matches = await response.Content.ReadFromJsonAsync<List<CustomerDto>>();
+            if (IsDisposed || txtCustomerPhone.Text.Trim() != phone)
+                return;
+
+            var digits = new string(phone.Where(char.IsAsciiDigit).ToArray());
+            if (phone.StartsWith("+84", StringComparison.Ordinal) && digits.Length == 11)
+                digits = "0" + digits[2..];
+
+            var customer = matches?.FirstOrDefault(candidate => candidate.PhoneNumber == digits);
+            lblCustomer.Text = customer is null ? "Không tìm thấy khách hàng" :
+                $"{customer.FullName} · {customer.MembershipRank} · {customer.RewardPoints:N0} điểm";
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException)
+        {
+            if (!IsDisposed && txtCustomerPhone.Text.Trim() == phone)
+                lblCustomer.Text = "Không thể tra cứu khách hàng";
+        }
+    }
+
+    private async Task ShowApiErrorAsync(HttpResponseMessage response, string fallback)
+    {
+        try
+        {
+            using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            if (json.RootElement.ValueKind == JsonValueKind.Object &&
+                json.RootElement.TryGetProperty("message", out var message) &&
+                message.ValueKind == JsonValueKind.String)
+                fallback = message.GetString() ?? fallback;
+        }
+        catch (JsonException) { }
+
+        if (!IsDisposed)
+            MessageBox.Show(this, fallback);
+    }
+
+    private void AddCartColumn(string title, string property, float weight, string format = "") =>
+        dgvCart.Columns.Add(new DataGridViewTextBoxColumn
+        {
+            HeaderText = title, DataPropertyName = property, FillWeight = weight,
+            DefaultCellStyle = new DataGridViewCellStyle { Format = format }
+        });
+
+    private void RefreshCart(int? selectedId = null)
+    {
+        dgvCart.DataSource = null;
+        dgvCart.DataSource = cart.ToList();
+        foreach (DataGridViewRow row in dgvCart.Rows)
+        {
+            if (row.DataBoundItem is CartItemDto item && item.ProductId == selectedId)
+            {
+                dgvCart.CurrentCell = row.Cells[0];
+                break;
+            }
+        }
+
+        lblTotal.Text =
+            $"{cart.Sum(x => x.TotalPrice):N0} đ";
+
+        CalculateChange();
     }
 
     private void CalculateChange()
     {
-        decimal total = _cart.Sum(item => item.TotalPrice);
-        if (decimal.TryParse(_cash.Text, NumberStyles.Number, CultureInfo.CurrentCulture, out decimal cash))
+        decimal total = cart.Sum(x => x.TotalPrice);
+
+        if (decimal.TryParse(
+            txtCashReceived.Text,
+            out decimal cash))
         {
             decimal change = cash - total;
-            _change.Text = change >= 0 ? $"{change:N0} đ" : "Chưa đủ tiền";
-            _change.ForeColor = change >= 0 ? Color.Black : Color.Red;
+
+            lblChange.Text = change >= 0
+                ? $"{change:N0} đ"
+                : "Chưa đủ tiền!";
         }
-        else _change.Text = "0 đ";
+        else
+        {
+            lblChange.Text = "0 đ";
+        }
     }
 
-    private void RefreshTotals()
-    {
-        _grid.Refresh();
-        _total.Text = $"{_cart.Sum(item => item.TotalPrice):N0} đ";
-        CalculateChange();
-    }
+    private Guid saleId = Guid.NewGuid();
+    private bool paymentInProgress;
 
-    private void ClearCart()
+    private async Task CheckoutAsync()
     {
-        _cart.Clear();
-        _customerPhone.Clear();
-        _customerName.Text = "Khách vãng lai";
-        _cash.Clear();
-        RefreshTotals();
-    }
+        if (paymentInProgress || productLookupInProgress || !SessionManager.HasRole("Admin", "Cashier"))
+            return;
 
-    private async Task RunAsync(Func<Task> action)
-    {
-        try { await action(); }
-        catch (HttpRequestException ex) { MessageBox.Show(this, $"Không thể kết nối API: {ex.Message}"); }
-        catch (TaskCanceledException) { MessageBox.Show(this, "API phản hồi quá lâu."); }
-        catch (JsonException) { MessageBox.Show(this, "Dữ liệu API trả về không hợp lệ."); }
-    }
+        if (cart.Count == 0)
+        {
+            MessageBox.Show("Giỏ hàng đang trống!");
+            return;
+        }
 
-    private sealed class CartLine : INotifyPropertyChanged
-    {
-        private int _quantity;
-        public int ProductId { get; init; }
-        public string ProductName { get; init; } = string.Empty;
-        public decimal UnitPrice { get; init; }
-        public int Quantity { get => _quantity; set { _quantity = value; PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Quantity))); PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(TotalPrice))); } }
-        public decimal TotalPrice => UnitPrice * Quantity;
-        public event PropertyChangedEventHandler? PropertyChanged;
-    }
+        decimal total = cart.Sum(x => x.TotalPrice);
 
-    private sealed class CheckoutRequestDto
-    {
-        public string? CustomerPhone { get; init; }
-        public List<CheckoutItemDto> Items { get; init; } = new();
+        if (!decimal.TryParse(
+            txtCashReceived.Text,
+            out decimal cash) || cash < total)
+        {
+            MessageBox.Show("Tiền khách đưa chưa đủ!");
+            return;
+        }
+
+        var order = new
+        {
+            SaleId = saleId,
+            CashReceived = cash,
+            CustomerPhone = txtCustomerPhone.Text.Trim(),
+
+            Items = cart.Select(x => new
+            {
+                x.ProductId,
+                x.Quantity,
+                x.UnitPrice
+            }).ToList()
+        };
+
+        paymentInProgress = true;
+        Enabled = false;
+        try
+        {
+            using var response = await ApiClientService.Client
+                .PostAsJsonAsync("orders/checkout", order);
+
+            if (response.IsSuccessStatusCode)
+            {
+                MessageBox.Show("Thanh toán thành công!");
+                saleId = Guid.NewGuid();
+
+                cart.Clear();
+                txtCustomerPhone.Clear();
+                txtCashReceived.Clear();
+
+                RefreshCart();
+            }
+            else
+            {
+                await ShowApiErrorAsync(response, "Không thể thanh toán. Hãy thử lại với cùng giỏ hàng.");
+            }
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(ex.Message);
+        }
+        finally
+        {
+            paymentInProgress = false;
+            if (!IsDisposed) Enabled = true;
+        }
     }
-    private sealed class CheckoutItemDto { public int ProductId { get; init; } public int Quantity { get; init; } }
+}
+
+public class CartItemDto
+{
+    public int ProductId { get; set; }
+
+    public string Barcode { get; set; } = string.Empty;
+
+    public string ProductName { get; set; } = string.Empty;
+
+    public decimal UnitPrice { get; set; }
+
+    public int Quantity { get; set; }
+
+    public decimal TotalPrice => UnitPrice * Quantity;
 }

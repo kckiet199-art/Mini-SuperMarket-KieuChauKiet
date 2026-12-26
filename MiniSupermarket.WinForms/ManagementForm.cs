@@ -26,7 +26,7 @@ public abstract class ManagementForm<T> : Form where T : class
     };
 
     protected ManagementForm(string title, string route, string nameLabel, string extraLabel,
-        string idProperty, string nameProperty, string extraProperty, bool canDelete = true)
+        string idProperty, string nameProperty, string extraProperty, bool canDelete = true, bool canEdit = true)
     {
         _route = route;
         Text = $"{title} - Quyền hiện tại: {SessionManager.CurrentRole}";
@@ -84,11 +84,12 @@ public abstract class ManagementForm<T> : Form where T : class
             _layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         _layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         _layout.Controls.Add(search, 0, 0);
+        _fields.Visible = actions.Visible = canEdit;
         _layout.Controls.Add(_fields, 0, 1);
         _layout.Controls.Add(actions, 0, 2);
         _layout.Controls.Add(_grid, 0, 3);
         Controls.Add(_layout);
-        Shown += async (_, _) => await RunAsync(() => LoadAsync());
+        Load += async (_, _) => await RunAsync(() => LoadAsync());
     }
 
     protected abstract T CreateItem(string name, string extra);
@@ -193,9 +194,10 @@ public abstract class ManagementForm<T> : Form where T : class
         {
             SessionManager.Clear();
             MessageBox.Show(this, "Phiên làm việc đã hết hạn. Vui lòng đăng nhập lại.");
-            var shell = Application.OpenForms.OfType<FormMainShell>().FirstOrDefault();
-            if (shell is not null)
+            if (Parent?.FindForm() is FormMainShell shell)
                 shell.DialogResult = DialogResult.Retry;
+            else if (Owner is FormMain menu)
+                menu.DialogResult = DialogResult.Retry;
             Close();
             return false;
         }
